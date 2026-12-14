@@ -1,0 +1,6 @@
+node_modules/
+research/crx/
+.cache/
+# generated: contain fonts derived from Sans AI templates
+samples/
+*.traineddata

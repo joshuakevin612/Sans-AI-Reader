@@ -1,0 +1,20 @@
+{
+  "name": "anti-sans",
+  "version": "0.1.0",
+  "description": "Lets Claude read text protected with the Sans AI font, one document at a time.",
+  "mcpServers": {
+    "anti-sans": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--package=github:joshuakevin612/Sans-AI-Reader",
+        "anti-sans-mcp"
+      ]
+    }
+  },
+  "homepage": "https://github.com/joshuakevin612/Sans-AI-Reader",
+  "repository": "https://github.com/joshuakevin612/Sans-AI-Reader",
+  "author": {
+    "name": "joshuakevin612"
+  }
+}

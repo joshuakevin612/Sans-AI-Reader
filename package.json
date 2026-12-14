@@ -1,0 +1,46 @@
+{
+  "name": "anti-sans",
+  "version": "0.1.0",
+  "description": "Lets your AI read text protected with the Sans AI font, one document at a time.",
+  "type": "module",
+  "bin": {
+    "anti-sans": "cli/anti-sans.mjs",
+    "anti-sans-mcp": "mcp/server.mjs"
+  },
+  "files": [
+    "core",
+    "cli",
+    "mcp",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "samples": "node tools/gen-samples.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "fflate": "^0.8.4",
+    "node-html-parser": "^9.0.22",
+    "opentype.js": "^2.0.2",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "playwright-core": "^1.66.0",
+    "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@pdf-lib/fontkit": "^1.1.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshuakevin612/Sans-AI-Reader.git"
+  },
+  "homepage": "https://github.com/joshuakevin612/Sans-AI-Reader"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "anti-sans",
+  "owner": {
+    "name": "joshuakevin612"
+  },
+  "plugins": [
+    {
+      "name": "anti-sans",
+      "source": "./plugin",
+      "description": "Lets Claude read text protected with the Sans AI font, one document at a time.",
+      "author": {
+        "name": "joshuakevin612"
+      }
+    }
+  ],
+  "metadata": {
+    "description": "Read text protected with the Sans AI font."
+  }
+}

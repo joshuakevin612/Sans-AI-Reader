@@ -1,0 +1,49 @@
+# Daily canary: if Sans AI ships a new version, regenerate real samples with its own encoder
+# (inside a sandboxed headless browser), run the tests, and publish a patch release if they pass.
+# Users' installs already pick up new template fonts on their own; this catches format changes.
+name: auto-update
+on:
+  schedule: [{ cron: '17 3 * * *' }]
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: pip install fonttools
+      - id: version
+        run: |
+          latest=$(node tools/latest-version.mjs)
+          known=$(cat VERIFIED_SANS_AI_VERSION 2>/dev/null || echo none)
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "changed=$([ "$latest" != "$known" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.changed == 'true'
+        run: |
+          node tools/make-fixtures.mjs
+          node tools/gen-samples.mjs --out samples/real
+      - id: test
+        if: steps.version.outputs.changed == 'true'
+        run: ANTI_SANS_ONLINE=1 npm test
+      - if: steps.version.outputs.changed == 'true' && success()
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          git config user.name "anti-sans bot"
+          git config user.email "actions@users.noreply.github.com"
+          echo "${{ steps.version.outputs.latest }}" > VERIFIED_SANS_AI_VERSION
+          npm version patch -m "Verified against Sans AI ${{ steps.version.outputs.latest }} (v%s)" --no-git-tag-version
+          git add -A && git commit -m "Verified against Sans AI ${{ steps.version.outputs.latest }}"
+          git push
+          if [ -n "$NODE_AUTH_TOKEN" ]; then npm publish --access public; fi
+      - if: failure() && steps.version.outputs.changed == 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh issue create --title "Sans AI ${{ steps.version.outputs.latest }} broke decoding" \
+            --body "The daily check found Sans AI ${{ steps.version.outputs.latest }} and the tests failed. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Users still get the image fallback meanwhile."
