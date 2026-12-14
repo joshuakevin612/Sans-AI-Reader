@@ -17,6 +17,8 @@ jobs:
         with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - run: pip install fonttools
       - id: version
         run: |

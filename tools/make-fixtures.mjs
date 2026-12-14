@@ -65,7 +65,11 @@ const styles = { regular: 'cipher-template.ttf', sans: 'cipher-template-sans.ttf
 for (const [style, file] of Object.entries(styles)) {
   if (!existsSync(join(templates, file))) continue;
   const fontPath = join(out, `font-${style}.ttf`), mapPath = join(out, `font-${style}.json`);
-  execFileSync('python', ['-I', resolve('tools/make-cipher-font.py'), join(templates, file), fontPath, mapPath, String(seed++)]);
+  try {
+    execFileSync(process.env.PYTHON || 'python', [resolve('tools/make-cipher-font.py'), join(templates, file), fontPath, mapPath, String(seed++)], { stdio: ['ignore', 'inherit', 'pipe'] });
+  } catch (e) {
+    throw new Error(`make-cipher-font.py failed (needs Python with fontTools: pip install fonttools)\n${e.stderr?.toString() ?? e.message}`);
+  }
   const map = JSON.parse(readFileSync(mapPath, 'utf8'));
   const fontBytes = readFileSync(fontPath);
   const enc = (s) => [...s].map((c) => (map[c] ? String.fromCodePoint(map[c]) : c)).join('');

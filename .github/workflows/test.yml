@@ -8,6 +8,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - run: pip install fonttools
       - run: node tools/make-fixtures.mjs
       - run: ANTI_SANS_ONLINE=1 npm test
