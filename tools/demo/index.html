@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sans AI Reader demo</title>
+<style>
+  :root { --ink: #16181d; --muted: #667085; --line: #e4e7ec; --accent: #0f766e; --bad: #b42318; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #f8f9fb; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 24px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  textarea { width: 100%; height: 84px; padding: 10px 12px; font: 12px/1.4 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; background: #fff; resize: vertical; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 10px 0 22px; }
+  button { font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-height: 170px; display: flex; flex-direction: column; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 10px; color: var(--muted); }
+  .card h2 b { color: var(--ink); }
+  .body { flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; }
+  #scraped { font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--bad); }
+  #decoded { font-size: 16px; }
+  .ok { border-color: #99d5cc; box-shadow: 0 0 0 3px #e6f4f1; }
+  .meta { margin-top: 10px; font-size: 12px; color: var(--muted); }
+</style>
+<main>
+  <h1>Sans AI Reader</h1>
+  <p class="sub">Paste the code or text that Sans AI produced. anti-sans decodes it locally.</p>
+  <textarea id="input" placeholder="Paste Sans AI output here (Ctrl+V)" spellcheck="false"></textarea>
+  <div class="row"><button id="go" disabled>Decode with anti-sans</button><span id="status"></span></div>
+  <div class="grid">
+    <section class="card"><h2><b>1.</b> What a person sees</h2><div class="body" id="reader"></div></section>
+    <section class="card"><h2><b>2.</b> What an AI / scraper gets</h2><div class="body" id="scraped"></div></section>
+    <section class="card" id="out"><h2><b>3.</b> anti-sans output</h2><div class="body" id="decoded"></div><div class="meta" id="meta"></div></section>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const input = $('input'), go = $('go');
+  // Sans AI snippets use bidi and invisible characters; show them so the "scraper" view is honest.
+  const reveal = (s) => s
+    .replace(/[⁦-⁩‪-‮]/g, '')
+    .replace(/[​-‏⁠-⁤͏]/g, '·')
+    .replace(/[-]/g, (c) => '\\u' + c.codePointAt(0).toString(16).toUpperCase());
+  function render() {
+    const v = input.value.trim();
+    go.disabled = !v;
+    const reader = $('reader');
+    reader.innerHTML = '';
+    if (!v) { $('scraped').textContent = ''; return; }
+    let raw;
+    if (/<(style|div|span|p)[\s>]/i.test(v)) {
+      // Render the snippet with its own embedded font, as a visitor's browser would.
+      // (Only scripts are stripped; this is the user's own pasted Sans AI output.)
+      const doc = new DOMParser().parseFromString(v, 'text/html');
+      doc.querySelectorAll('script').forEach((s) => s.remove());
+      reader.innerHTML = [...doc.head.querySelectorAll('style')].map((s) => s.outerHTML).join('') + doc.body.innerHTML;
+      raw = new DOMParser().parseFromString(v, 'text/html').body.textContent;
+    } else {
+      reader.textContent = v;
+      raw = v;
+    }
+    $('scraped').textContent = reveal(raw);
+  }
+  input.addEventListener('input', render);
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    $('status').textContent = 'Decoding…';
+    try {
+      const r = await (await fetch('/decode', { method: 'POST', body: input.value })).json();
+      if (r.error) throw new Error(r.error);
+      $('decoded').textContent = r.text;
+      $('meta').textContent = `${r.cipherChars ? r.cipherChars + ' cipher characters · ' : ''}confidence ${r.confidence} · Sans AI templates v${r.templates}`;
+      $('out').classList.add('ok');
+      $('status').textContent = 'Done';
+    } catch (e) {
+      $('status').textContent = 'Error: ' + e.message;
+    } finally { go.disabled = false; }
+  });
+</script>
+</html>

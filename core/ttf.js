@@ -210,7 +210,7 @@ export function loadFont(bytes) {
 
 // Raster frame in em units (y up). Wide enough for accented capitals and descenders.
 const FRAME = { x0: -0.15, x1: 0.95, y0: -0.35, y1: 1.15 };
-export const GRID = { w: 44, h: 60 };
+export const GRID = { w: 88, h: 120 };
 
 /** Draws polylines (font units) onto a GRID with 2x2 supersampling, nonzero winding. Returns Uint8Array of 0..4. */
 export function rasterize(polylines, upm) {

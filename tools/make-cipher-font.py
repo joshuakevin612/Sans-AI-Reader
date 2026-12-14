@@ -23,8 +23,11 @@ gs = font.getGlyphSet()
 chars = [(cp, name) for cp, name in sorted(cmap.items()) if cp > 32 and cp != 0xA0]
 pua = rnd.sample(range(0xE000, 0xF8FF), len(chars))
 
+import os
+J = int(os.environ.get('JITTER', '2'))
+
 def jitter(v):
-    return round(v) + rnd.randint(-2, 2)
+    return round(v) + rnd.randint(-J, J)
 
 def vary(name):
     pen = DecomposingRecordingPen(gs)

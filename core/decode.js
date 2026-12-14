@@ -1,6 +1,7 @@
 // Entry point shared by the CLI and the MCP server: decode one document.
 import { readFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { extname, dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { getTemplates } from './templates.js';
 import { buildReferences } from './font-cipher.js';
 import { decodeHtml } from './html.js';
@@ -29,7 +30,7 @@ async function load(source, { stdin }) {
   const bytes = new Uint8Array(await readFile(source));
   if (looksLikePdf(bytes)) return { kind: 'pdf', bytes };
   const text = new TextDecoder().decode(bytes);
-  if (/\.html?$/i.test(extname(source)) || /<(html|body|div|style|p)[\s>]/i.test(text)) return { kind: 'html', html: text };
+  if (/\.html?$/i.test(extname(source)) || /<(html|body|div|style|p)[\s>]/i.test(text)) return { kind: 'html', html: text, fileUrl: pathToFileURL(resolve(source)).href, localRoot: dirname(resolve(source)) };
   return { kind: 'text', text };
 }
 
@@ -50,7 +51,7 @@ export async function decodeSource(source, { stdin, fallback = 'auto', ocr = tru
   if (input.kind === 'pdf') {
     result = await decodePdf(input.bytes, { references: tpl.refs });
   } else if (input.kind === 'html') {
-    result = await decodeHtml(input.html, { references: tpl.refs, baseUrl: input.url, log });
+    result = await decodeHtml(input.html, { references: tpl.refs, baseUrl: input.url ?? input.fileUrl, localRoot: input.localRoot, log });
     if (!result.cipherChars && input.url && /<script/i.test(input.html)) {
       // The page may build its content with JavaScript; read the rendered DOM instead.
       try {

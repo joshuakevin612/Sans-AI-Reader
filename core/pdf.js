@@ -4,7 +4,7 @@
 // each glyph's position. Other pages are read with pdf.js.
 import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRawStream, PDFRef, PDFNumber, PDFStream, decodePDFRawStream } from 'pdf-lib';
 import { decodeFont } from './font-cipher.js';
-import { isPrivateUse } from './unicode.js';
+import { isPrivateUse, stripInvisible } from './unicode.js';
 
 const N = (s) => PDFName.of(s);
 
@@ -174,6 +174,12 @@ function runContent(bytes, resources, ctx, ctm0 = [1, 0, 0, 1, 0, 0], depth = 0)
   let tm = [1, 0, 0, 1, 0, 0], tlm = tm;
   let font = null, fs = 0, tc = 0, tw = 0, th = 1, tl = 0, rise = 0;
   let operands = [];
+  // Marked content: /Span << /ActualText (...) >> BDC … EMC says what the enclosed glyphs mean.
+  const marked = []; // stack of { actual: string|null, used: bool }
+  const utf16 = (bytes) => {
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) { let s = ''; for (let i = 2; i + 1 < bytes.length; i += 2) s += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]); return s; }
+    return String.fromCharCode(...bytes);
+  };
   let arrayStack = null;
 
   const show = (str) => {
@@ -187,6 +193,8 @@ function runContent(bytes, resources, ctx, ctm0 = [1, 0, 0, 1, 0, 0], depth = 0)
       const size = Math.hypot(trm[2], trm[3]);
       let uni = font.toUnicode.get(code);
       if (uni === undefined) uni = b === 1 ? String.fromCharCode(code) : '';
+      const span = marked.findLast((m) => m.actual !== null);
+      if (span) { uni = span.used ? '' : span.actual; span.used = true; }
       glyphs.push({ str: uni, x: trm[4], y: trm[5], size, width: w0 * Math.hypot(trm[0], trm[1]) });
       const tx = (w0 * fs + tc + (b === 1 && code === 32 ? tw : 0)) * th;
       tm = mul([1, 0, 0, 1, tx, 0], tm);
@@ -205,6 +213,13 @@ function runContent(bytes, resources, ctx, ctm0 = [1, 0, 0, 1, 0, 0], depth = 0)
       case 'Q': ctm = stack.pop() ?? ctm; break;
       case 'cm': ctm = mul([v(6), v(5), v(4), v(3), v(2), v(1)], ctm); break;
       case 'BT': tm = tlm = [1, 0, 0, 1, 0, 0]; break;
+      case 'BMC': marked.push({ actual: null }); break;
+      case 'BDC': {
+        const at = o.findIndex((x) => x.name === 'ActualText');
+        marked.push({ actual: at >= 0 && o[at + 1]?.s ? utf16(o[at + 1].s) : null, used: false });
+        break;
+      }
+      case 'EMC': marked.pop(); break;
       case 'Tf': {
         const name = o[o.length - 2]?.name;
         fs = v(1);
@@ -248,7 +263,11 @@ function runContent(bytes, resources, ctx, ctm0 = [1, 0, 0, 1, 0, 0], depth = 0)
   }
 }
 
-/** Groups positioned glyphs into lines and words. */
+/**
+ * Groups positioned glyphs into lines, words and columns. Lines are found by baseline; a wide
+ * gap that recurs at the same x on many lines marks a column boundary, and columns are then
+ * read one after another (left to right), each top to bottom.
+ */
 function layout(items) {
   const sorted = items.filter((i) => i.str).sort((a, b) => b.y - a.y || a.x - b.x);
   const lines = [];
@@ -258,21 +277,49 @@ function layout(items) {
     else lines.push({ y: it.y, size: it.size, items: [it] });
   }
   lines.sort((a, b) => b.y - a.y);
-  const out = [];
-  let prevY = null;
+
+  // Split each line into segments at wide gaps; build words inside segments.
   for (const line of lines) {
     line.items.sort((a, b) => a.x - b.x);
-    let text = '', end = null;
+    line.segments = [];
+    let seg = null, end = null;
     for (const it of line.items) {
-      if (end !== null && it.x - end > it.size * 0.2 && !text.endsWith(' ') && !it.str.startsWith(' ')) text += ' ';
-      text += it.str;
+      const gap = end === null ? 0 : it.x - end;
+      if (!seg || gap > it.size * 2.5) { seg = { x: it.x, text: '' }; line.segments.push(seg); }
+      else if (gap > it.size * 0.2 && !seg.text.endsWith(' ') && !it.str.startsWith(' ')) seg.text += ' ';
+      seg.text += it.str;
       end = Math.max(end ?? -Infinity, it.x + it.width);
     }
-    if (prevY !== null && prevY - line.y > line.size * 2.2) out.push('');
-    out.push(text.trimEnd());
-    prevY = line.y;
+    for (const sg of line.segments) sg.text = sg.text.trimEnd();
   }
-  return out.join('\n');
+
+  // Column boundaries: starts of later segments that recur on several lines.
+  const multi = lines.filter((l) => l.segments.length > 1);
+  let bounds = [];
+  if (multi.length >= 2 && multi.length >= lines.length * 0.3) {
+    const starts = multi.flatMap((l) => l.segments.slice(1).map((sg) => ({ x: sg.x, size: l.size }))).sort((a, b) => a.x - b.x);
+    const clusters = [];
+    for (const st of starts) {
+      const c = clusters.at(-1);
+      if (c && st.x - c.max < st.size * 2) { c.max = st.x; c.n++; } else clusters.push({ min: st.x, max: st.x, n: 1 });
+    }
+    bounds = clusters.filter((c) => c.n >= 2).map((c) => c.min - 1);
+  }
+  const colOf = (x) => bounds.filter((b) => x >= b).length;
+
+  const out = [];
+  for (let col = 0; col <= bounds.length; col++) {
+    let prevY = null;
+    for (const line of lines) {
+      const segs = bounds.length ? line.segments.filter((sg) => colOf(sg.x) === col) : line.segments;
+      if (!segs.length) continue;
+      if (prevY !== null && prevY - line.y > line.size * 2.2) out.push('');
+      out.push(segs.map((sg) => sg.text).join(' '));
+      prevY = line.y;
+    }
+    if (col < bounds.length) out.push('');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Decodes a PDF. Returns { text, pages, fonts, cipherChars, unknown, confidence }. */
@@ -312,7 +359,7 @@ export async function decodePdf(bytes, { references } = {}) {
             for (const f of cache.values()) if (f.result?.map.has(cp)) { hit = f.result.map.get(cp); break; }
             if (hit === undefined) { unknown++; str += '�'; } else str += hit;
           }
-          return { ...g, str };
+          return { ...g, str: stripInvisible(str) };
         });
         pageTexts.push(layout(decoded));
       } else {

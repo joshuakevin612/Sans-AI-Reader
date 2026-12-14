@@ -3,7 +3,10 @@
 import { parse } from 'node-html-parser';
 import { inflateSync } from 'node:zlib';
 import { decodeFont } from './font-cipher.js';
-import { resolveBidi, stripInvisible, isPrivateUse } from './unicode.js';
+import { resolveBidi, resolveBidiArray, stripInvisible, isPrivateUse } from './unicode.js';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve as resolvePath, sep } from 'node:path';
 
 const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'title']);
 const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'tr', 'table', 'figure', 'figcaption', 'dd', 'dt', 'hr', 'br']);
@@ -11,7 +14,16 @@ const MAX_STYLESHEETS = 20;
 
 const firstFamily = (value) => value?.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '');
 
-async function fetchBytes(url) {
+// file: URLs are only read inside `localRoot` (the folder of the HTML file being decoded),
+// so a page can't make the tool read arbitrary files.
+async function fetchBytes(url, localRoot) {
+  if (url.startsWith('file:')) {
+    if (!localRoot) throw new Error(`local file not allowed: ${url}`);
+    const path = resolvePath(fileURLToPath(url));
+    const root = resolvePath(localRoot);
+    if (!path.startsWith(root + sep)) throw new Error(`outside the page's folder: ${url}`);
+    return new Uint8Array(await readFile(path));
+  }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return new Uint8Array(await res.arrayBuffer());
@@ -75,13 +87,13 @@ function parseCss(css, baseUrl) {
  * Decodes an HTML document. Returns { text, blocks, fonts: [...], unknown, confidence }.
  * `references` comes from buildReferences(templates). `baseUrl` resolves linked fonts/CSS.
  */
-export async function decodeHtml(html, { references, baseUrl, log = () => {} } = {}) {
+export async function decodeHtml(html, { references, baseUrl, localRoot, log = () => {} } = {}) {
   const root = parse(html, { comment: false, blockTextElements: { script: true, style: true, pre: true } });
   let css = root.querySelectorAll('style').map((s) => s.text).join('\n');
   if (baseUrl) {
     const links = root.querySelectorAll('link[rel~="stylesheet"]').slice(0, MAX_STYLESHEETS);
     for (const link of links) {
-      try { css += '\n' + new TextDecoder().decode(await fetchBytes(new URL(link.getAttribute('href'), baseUrl).href)); } catch (e) { log(`stylesheet: ${e.message}`); }
+      try { css += '\n' + new TextDecoder().decode(await fetchBytes(new URL(link.getAttribute('href'), baseUrl).href, localRoot)); } catch (e) { log(`stylesheet: ${e.message}`); }
     }
   }
   const { faces, classFamilies } = parseCss(css, baseUrl);
@@ -92,7 +104,7 @@ export async function decodeHtml(html, { references, baseUrl, log = () => {} } =
   for (const face of faces) {
     for (const url of face.urls) {
       let bytes;
-      try { bytes = url.startsWith('data:') ? dataUrlBytes(url) : baseUrl ? await fetchBytes(url) : null; } catch (e) { log(`font ${face.family}: ${e.message}`); }
+      try { bytes = url.startsWith('data:') ? dataUrlBytes(url) : baseUrl ? await fetchBytes(url, localRoot) : null; } catch (e) { log(`font ${face.family}: ${e.message}`); }
       if (!bytes) continue;
       try {
         const result = decodeFont(unwoff(bytes), references);
@@ -143,31 +155,58 @@ export async function decodeHtml(html, { references, baseUrl, log = () => {} } =
     return best;
   };
 
+  // Collect the text of each block as one run of characters, each tagged with the font that
+  // draws it. Decoding a whole run at once means reversed chunks that a CMS has split across
+  // several inline elements (<span>, <em>\u2026) still come back in the right order.
   const parts = [];
-  const walk = (node, pre) => {
+  let run = [];
+  const flush = () => {
+    if (!run.length) return;
+    const units = run;
+    run = [];
+    const hasCipher = units.some((u) => isPrivateUse(u.ch.codePointAt(0)) || /[\u202A-\u202E\u2066-\u2069]/.test(u.ch));
+    if (!hasCipher) {
+      let s = '';
+      for (const u of units) s += u.pre ? u.ch : /\s/.test(u.ch) ? (s.endsWith(' ') ? '' : ' ') : u.ch;
+      parts.push(s);
+      return;
+    }
+    const visual = resolveBidiArray(units, (u) => u.ch);
+    let out = '', ciphers = 0, miss = 0;
+    // Group consecutive characters drawn in the same font and decode each group.
+    for (let i = 0; i < visual.length;) {
+      let j = i;
+      while (j < visual.length && visual[j].family === visual[i].family) j++;
+      const piece = visual.slice(i, j).map((u) => u.ch).join('');
+      ciphers += [...piece].filter((c) => isPrivateUse(c.codePointAt(0))).length;
+      const r = decodeRun(piece, visual[i].family);
+      out += r.out;
+      miss += r.miss;
+      i = j;
+    }
+    cipherChars += ciphers;
+    unknown += miss;
+    blocks.push(out);
+    parts.push(out);
+  };
+  const walk = (node, pre, family) => {
     if (node.nodeType === 3) {
       if (/^\s*<!/.test(node.rawText)) return; // doctype
-      const raw = node.text; // entities decoded
-      const hasCipher = [...raw].some((c) => isPrivateUse(c.codePointAt(0)) || /[\u202A-\u202E\u2066-\u2069]/.test(c));
-      if (hasCipher) {
-        const family = familyOf(node.parentNode);
-        const { out, miss } = decodeRun(raw, family);
-        cipherChars += [...raw].filter((c) => isPrivateUse(c.codePointAt(0))).length;
-        unknown += miss;
-        blocks.push(out);
-        parts.push(out);
-      } else parts.push(pre ? raw : raw.replace(/\s+/g, ' '));
+      for (const ch of node.text) run.push({ ch, family, pre }); // entities decoded
       return;
     }
     const tag = node.tagName?.toLowerCase();
     if (tag && SKIP.has(tag)) return;
     const isPre = pre || tag === 'pre' || /white-space\s*:\s*pre/i.test(node.getAttribute?.('style') ?? '');
+    const fam = node.tagName ? familyOf(node) ?? family : family;
     const block = tag && BLOCK.has(tag);
-    if (block) parts.push('\n');
-    for (const child of node.childNodes) walk(child, isPre);
-    if (block) parts.push('\n');
+    if (tag === 'br') { run.push({ ch: '\n', family: fam, pre: true }); return; }
+    if (block) { flush(); parts.push('\n'); }
+    for (const child of node.childNodes) walk(child, isPre, fam);
+    if (block) { flush(); parts.push('\n'); }
   };
-  walk(root, false);
+  walk(root, false, null);
+  flush();
 
   const text = parts.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   const confidence = cipherChars ? Math.min(1 - unknown / cipherChars, ...fonts.map((f) => f.confidence)) : 1;

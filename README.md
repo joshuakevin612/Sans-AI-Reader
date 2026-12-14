@@ -2,6 +2,8 @@
 
 Lets your AI assistant read text protected with **Sans AI**, the "machine-resistant font" released in December 2026 by RMIT University, TBWA\Australia and the Australian Writers' Guild. People see normal text. An AI reading the page, the copied text or the PDF gets private-use symbols, reversed fragments and invisible characters. anti-sans turns **one document at a time** back into plain text.
 
+![Real Sans AI output: what a person sees, what an AI gets, and what anti-sans recovers](docs/demo.gif)
+
 Everything runs on your own computer. There's no server, account or API key.
 
 ## Install
@@ -59,5 +61,6 @@ npm test                                   # decodes every sample in samples/*/ 
 node tools/make-fixtures.mjs               # synthetic test documents (needs Python + fontTools; samples/ is not committed)
 node tools/gen-samples.mjs --out samples/real   # real samples from the current extension
 node tools/update-confusables.mjs          # refresh Unicode confusables data
+node tools/demo/server.mjs                 # local demo page (http://127.0.0.1:5179): paste Sans AI output, see it decoded
 ```
 Layout: `core/` (decoder), `cli/`, `mcp/`, `plugin/` (Claude Code plugin + skill), `tools/`, `tests/`. `research/FINDINGS.md` describes the Sans AI v6.0.0 format.

@@ -74,15 +74,37 @@ export function decodeFont(bytes, references, { glyphs } = {}) {
     const total = sample.reduce((sum, s) => sum + nearest(s.grid, s.ink, ref.glyphs).best.d, 0);
     if (total < bestTotal) { bestTotal = total; style = ref; }
   }
+  // Score every glyph against its closest template letters, then assign one-to-one:
+  // a cipher font draws each letter once, so the closest pair wins and a near-twin
+  // (g vs ģ) goes to the other glyph. Glyphs sharing a key (same code point) are skipped.
+  const CANDIDATES = 8;
+  const pairs = [];
+  const ranked = new Map();
+  for (const s of inked) {
+    const list = style.glyphs
+      .map((g) => ({ g, d: distance(s.grid, g.grid) / Math.max(1, s.ink + g.ink) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, CANDIDATES);
+    ranked.set(s, list);
+    for (const c of list) if (c.d <= MATCH_LIMIT) pairs.push({ s, c });
+  }
+  pairs.sort((a, b) => a.c.d - b.c.d);
+  const usedChar = new Set(), assigned = new Map();
+  for (const { s, c } of pairs) {
+    if (assigned.has(s) || usedChar.has(c.g.char)) continue;
+    assigned.set(s, c);
+    usedChar.add(c.g.char);
+  }
   let worst = 0;
   const ambiguous = [];
   for (const s of inked) {
-    const { best, second } = nearest(s.grid, s.ink, style.glyphs);
-    worst = Math.max(worst, best.d);
-    if (best.d > MATCH_LIMIT) { unknown.push(s.key); continue; }
-    map.set(s.key, best.g.char);
-    // Uncertain when the runner-up (a different shape) is nearly as close.
-    if (second && best.d > 0.6 * second.d) ambiguous.push(s.key);
+    const c = assigned.get(s);
+    if (!c) { unknown.push(s.key); continue; }
+    worst = Math.max(worst, c.d);
+    map.set(s.key, c.g.char);
+    // Uncertain when another letter's shape is nearly as close as the chosen one.
+    const other = ranked.get(s).find((x) => x.g.char !== c.g.char && distance(x.g.grid, c.g.grid) > 0);
+    if (other && c.d > 0.75 * other.d) ambiguous.push(s.key);
   }
   const confidence = 1 - (unknown.length + 0.5 * ambiguous.length) / inked.length;
   return { map, style: style.style, unknown, ambiguous, confidence, worst };

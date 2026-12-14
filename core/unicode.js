@@ -20,9 +20,15 @@ const MARKS = /[\u200E\u200F\u061C]/gu; // LRM, RLM, ALM
  */
 export function resolveBidi(text) {
   if (!/[\u202A-\u202E\u2066-\u2069]/u.test(text)) return text;
+  return resolveBidiArray([...text], (c) => c).join('');
+}
+
+/** Same as resolveBidi, over an array of units (e.g. characters tagged with their font). */
+export function resolveBidiArray(units, charOf) {
   const root = { kind: 'ROOT', items: [] };
   const stack = [root];
-  for (const ch of text) {
+  for (const unit of units) {
+    const ch = charOf(unit);
     const top = stack.at(-1);
     if (OPEN[ch]) {
       const node = { kind: OPEN[ch], items: [] };
@@ -36,13 +42,13 @@ export function resolveBidi(text) {
       const at = stack.findLastIndex((n) => ISOLATES.has(n.kind));
       if (at > 0) stack.length = at;
     } else {
-      top.items.push(ch);
+      top.items.push({ unit });
     }
   }
   const render = (node) => {
-    const parts = node.items.map((it) => (typeof it === 'string' ? it : render(it)));
+    const parts = node.items.map((it) => (it.unit !== undefined ? [it.unit] : render(it)));
     if (node.kind === 'RLO') parts.reverse();
-    return parts.join('');
+    return parts.flat();
   };
   return render(root);
 }
