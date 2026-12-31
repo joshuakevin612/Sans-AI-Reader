@@ -32,3 +32,7 @@ Source: the public extension package (Chrome Web Store id `deppnpihfgjhhfenghjjn
 - Undo Unicode tricks generically: resolve bidi overrides, drop Default_Ignorable code points, fold confusables.
 - Identify cipher glyphs by **rasterized shape** compared against the template glyphs. Jitter of ±2/1000 em and midpoint splits barely change the rendered shape.
 - Fetch templates **and** FONT_CHARACTERS from the latest CRX automatically: match the template glyph id to the character order parsed from `background.js`. If that parse fails, fall back to OCR of the rendered template glyph.
+
+## Changes in v6.2.0
+- The templates have more characters (556), some drawn with the same outline as a common one (`‚`/`,`, `Ɪ`/`I`, `ǃ`/`!`, `∕`/`/`). Shape alone can't tell them apart, so the decoder returns the lowest code point.
+- Web snippets start with a visually hidden `<p class="sr-only">` note for screen readers. The decoder skips it, since it isn't seen on the page.
