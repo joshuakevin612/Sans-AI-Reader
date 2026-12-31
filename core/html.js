@@ -10,6 +10,9 @@ import { resolve as resolvePath, sep } from 'node:path';
 
 const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'title']);
 const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'tr', 'table', 'figure', 'figcaption', 'dd', 'dt', 'hr', 'br']);
+// The "sr-only" idiom: a box clipped to 1px, read by screen readers but never seen on the page.
+// Sans AI 6.2 puts such a note ("the following text uses an anti-scraping font\u2026") before its text.
+const visuallyHidden = (style = '') => /(?:^|[;\s])width\s*:\s*1px/i.test(style) && /(?:^|[;\s])height\s*:\s*1px/i.test(style) && /(?:^|[;\s])clip(?:-path)?\s*:/i.test(style);
 const MAX_STYLESHEETS = 20;
 
 const firstFamily = (value) => value?.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '');
@@ -197,6 +200,7 @@ export async function decodeHtml(html, { references, baseUrl, localRoot, log = (
     }
     const tag = node.tagName?.toLowerCase();
     if (tag && SKIP.has(tag)) return;
+    if (visuallyHidden(node.getAttribute?.('style'))) return;
     const isPre = pre || tag === 'pre' || /white-space\s*:\s*pre/i.test(node.getAttribute?.('style') ?? '');
     const fam = node.tagName ? familyOf(node) ?? family : family;
     const block = tag && BLOCK.has(tag);

@@ -30,7 +30,25 @@ export function buildReferences(templateFonts) {
     if (!byStyle.has(r.style)) byStyle.set(r.style, []);
     byStyle.get(r.style).push(r);
   }
-  return [...byStyle].map(([style, glyphs]) => ({ style, glyphs }));
+  return [...byStyle].map(([style, glyphs]) => {
+    markTwins(glyphs);
+    return { style, glyphs };
+  });
+}
+
+// Two template glyphs closer than this draw the same thing: per-document jitter moves a glyph
+// by about as much, so which of them a cipher glyph came from cannot be told from its shape.
+const TWIN_LIMIT = 0.01;
+
+// Templates may draw several characters with one outline (, and \u201A, / and \u2215, I and \uA7AE).
+// Each glyph gets `reads`: the lowest code point among its twins, which is the common one.
+function markTwins(glyphs) {
+  for (const [i, g] of glyphs.entries()) { // in code point order
+    const twin = glyphs.slice(0, i).find((o) => o.reads === o.char
+      && Math.abs(o.ink - g.ink) <= TWIN_LIMIT * (o.ink + g.ink)
+      && distance(o.grid, g.grid) <= TWIN_LIMIT * (o.ink + g.ink));
+    g.reads = twin ? twin.char : g.char;
+  }
 }
 
 function nearest(grid, amount, glyphs) {
@@ -101,9 +119,9 @@ export function decodeFont(bytes, references, { glyphs } = {}) {
     const c = assigned.get(s);
     if (!c) { unknown.push(s.key); continue; }
     worst = Math.max(worst, c.d);
-    map.set(s.key, c.g.char);
+    map.set(s.key, c.g.reads);
     // Uncertain when another letter's shape is nearly as close as the chosen one.
-    const other = ranked.get(s).find((x) => x.g.char !== c.g.char && distance(x.g.grid, c.g.grid) > 0);
+    const other = ranked.get(s).find((x) => x.g.reads !== c.g.reads);
     if (other && c.d > 0.75 * other.d) ambiguous.push(s.key);
   }
   const confidence = 1 - (unknown.length + 0.5 * ambiguous.length) / inked.length;

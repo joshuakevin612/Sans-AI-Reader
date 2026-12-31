@@ -26,14 +26,25 @@ jobs:
           known=$(cat VERIFIED_SANS_AI_VERSION 2>/dev/null || echo none)
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "changed=$([ "$latest" != "$known" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - if: steps.version.outputs.changed == 'true'
+      # One failure email and one issue per broken version: while its issue is open, later runs
+      # still retry the tests but don't fail or open another issue.
+      - id: reported
+        if: steps.version.outputs.changed == 'true'
+        env: { GH_TOKEN: '${{ github.token }}', TITLE: 'Sans AI ${{ steps.version.outputs.latest }} broke decoding' }
+        run: |
+          issues=$(gh issue list --state open --limit 200 --json number,title --jq '.[] | select(.title == env.TITLE) | .number' | xargs)
+          echo "issues=$issues" >> "$GITHUB_OUTPUT"
+      - id: samples
+        if: steps.version.outputs.changed == 'true'
+        continue-on-error: ${{ steps.reported.outputs.issues != '' }}
         run: |
           node tools/make-fixtures.mjs
           node tools/gen-samples.mjs --out samples/real
       - id: test
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.changed == 'true' && steps.samples.outcome == 'success'
+        continue-on-error: ${{ steps.reported.outputs.issues != '' }}
         run: ANTI_SANS_ONLINE=1 npm test
-      - if: steps.version.outputs.changed == 'true' && success()
+      - if: steps.test.outcome == 'success'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -44,7 +55,13 @@ jobs:
           git add -A && git commit -m "Verified against Sans AI ${{ steps.version.outputs.latest }}"
           git push
           if [ -n "$NODE_AUTH_TOKEN" ]; then npm publish --access public; fi
-      - if: failure() && steps.version.outputs.changed == 'true'
+      - if: steps.test.outcome == 'success' && steps.reported.outputs.issues != ''
+        env: { GH_TOKEN: '${{ github.token }}', ISSUES: '${{ steps.reported.outputs.issues }}' }
+        run: |
+          for n in $ISSUES; do
+            gh issue close "$n" --comment "Decoding works again with Sans AI ${{ steps.version.outputs.latest }}."
+          done
+      - if: failure() && (steps.samples.outcome == 'failure' || steps.test.outcome == 'failure')
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh issue create --title "Sans AI ${{ steps.version.outputs.latest }} broke decoding" \
