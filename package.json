@@ -1,6 +1,6 @@
 {
   "name": "anti-sans",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lets your AI read text protected with the Sans AI font, one document at a time.",
   "type": "module",
   "bin": {
